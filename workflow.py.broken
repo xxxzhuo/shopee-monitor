@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+虾皮订单监控 + 比价工作流 - 主脚本
+
+整合所有模块：
+1. 虾皮订单监控
+2. 商品名解析
+3. 淘宝/闲鱼搜索
+4. 价格比较
+5. 企业微信通知
+
+用法：
+    python3 workflow.py [--test] [--interval 300]
+"""
+
+import json
+import sys
+import time
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional
+
+# 导入本地模块
+from product_parser import ProductParser
+from shopee_monitor import ShopeeMonitor, Order
+from price_comparator import PriceComparator, PriceComparison
+
+
+class ShopeePriceWorkflow:
+    """虾皮比价工作流"""
+    
+    def __init__(self, config_path: str = None):
+        self.config = self.load_config(config_path)
+        self.product_parser = ProductParser()
+        self.shopee_monitor = ShopeeMonitor(config_path)
+        self.price_comparator = PriceComparator()
+        
+        # 临时文件目录
+        self.temp_dir = Path(__file__).parent / "temp"
+        self.temp_dir.mkdir(exist_ok=True)
+    
+    def load_config(self, config_path: str = None) -> Dict:
+        """加载配置文件"""
+        if config_path is None:
+            config_path = Path(__file__).parent / "config.json"
+        
+        default_config = {
+            "workflow": {
+                "interval_seconds": 300,  # 5 分钟
+                "working_hours": {"start": 9, "end": 23},
+                "dry_run": False
+            },
+            "search": {
+                "taobao": {
+                    "enabled": True,
+                    "mall_only": False,
+                    "max_price_multiplier": 1.2
+                },
+                "xianyu": {
+                    "enabled": True,
+                    "personal_only": True,
+                    "exclude_merchants": True
+                }
+            },
+            "notification": {
+                "wecom": {
+                    "enabled": True,
+                    "channel": "wecom",
+                    "send_interval_ms": 1500
+                }
+            },
+            "sheet": {
+                "enabled": False,
+                "app_token": "",
+                "table_id": ""
+            }
+        }
+        
+        try:
+            if Path(config_path).exists():
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+                    # 合并配置
+                    for key, value in default_config.items():
+                        if key not in config:
+                            config[key] = value
+                        elif isinstance(value, dict):
+                            for k, v in value.items():
+                                if k not in config[key]:
+                                    config[key][k] = v
+                    return config
+        except Exception as e:
+            print(f"⚠️ 加载配置文件失败：{e}，使用默认配置")
+        
+        return default_config
+    
+    def parse_product_name(self, product_name: str) -> Dict:
+        """解析商品名"""
+        print(f"🔍 解析商品名：{product_name}")
+        result = self.product_parser.parse(product_name)
+        search_query = self.product_parser.to_search_query()
+        
+        print(f"   品牌：{result.get('brand', '未知')}")
+        print(f"   类别：{result.get('category', '未知')}")
+        print(f"   搜索词：{search_query}")
+        
+        return {
+            'parsed': result,
+            'search_query': search_query
+        }
+    
+    def search_taobao(self, keyword: str) -> List[Dict]:
+        """淘宝搜索"""
+        print(f"🍑 淘宝搜索：{keyword}")
+        
+        # 调用 taobao-search 技能
+        # 这里需要通过 openclaw 调用，实际执行时使用 subprocess 或 API
+        # 模拟返回（测试用）
+        
+        taobao_file = self.temp_dir / "taobao_results.json"
+        
+        # TODO: 实际调用 openclaw 技能
+        # subprocess.run(['openclaw', 'skill', 'taobao-search', keyword])
+        
+        # 模拟数据
+        mock_results = [
+            {
+                'title': f'{keyword} 正品包邮',
+                'price': '699.00',
+                'seller': '官方旗舰店',
+                'location': '上海',
+                'sales': '100+',
+                'link': 'https://item.taobao.com/item?id=mock1'
+            }
+        ]
+        
+        with open(taobao_file, 'w', encoding='utf-8') as f:
+            json.dump({'results': mock_results, 'keyword': keyword}, f, ensure_ascii=False, indent=2)
+        
+        print(f"   找到 {len(mock_results)} 条结果")
+        return mock_results
+    
+    def search_xianyu(self, keyword: str) -> List[Dict]:
+        """闲鱼搜索"""
+        print(f"🐟 闲鱼搜索：{keyword}")
+        
+        # 调用 xianyu-search 技能
+        xianyu_file = self.temp_dir / "xianyu_results.json"
+        
+        # TODO: 实际调用 openclaw 技能
+        # subprocess.run(['openclaw', 'skill', 'xianyu-search', keyword])
+        
+        # 模拟数据
+        mock_results = [
+            {
+                'title': f'{keyword} 全新未拆封',
+                'price': '650.00',
+                'seller': '个人卖家',
+                'location': '广东',
+                'link': 'https://www.goofish.com/item?id=mock1'
+            }
+        ]
+        
+        with open(xianyu_file, 'w', encoding='utf-8') as f:
+            json.dump({'results': mock_results, 'keyword': keyword}, f, ensure_ascii=False, indent=2)
+        
+        print(f"   找到 {len(mock_results)} 条结果")
+        return mock_results
+    
+    def compare_prices(self, keyword: str, taobao_results: List[Dict], xianyu_results: List[Dict]) -> PriceComparison:
+        """价格比较"""
+        print("📊 正在比较价格...")
+        
+        # 保存临时文件
+        taobao_file = self.temp_dir / "taobao_results.json"
+        xianyu_file = self.temp_dir / "xianyu_results.json"
+        
+        with open(taobao_file, 'w', encoding='utf-8') as f:
+            json.dump({'results': taobao_results, 'keyword': keyword}, f, ensure_ascii=False, indent=2)
+        
+        with open(xianyu_file, 'w', encoding='utf-8') as f:
+            json.dump({'results': xianyu_results, 'keyword': keyword}, f, ensure_ascii=False, indent=2)
+        
+        # 执行比较
+        comparison = self.price_comparator.compare(
+            keyword=keyword,
+            taobao_file=str(taobao_file),
+            xianyu_file=str(xianyu_file)
+        )
+        
+        return comparison
+    
+    def send_wecom_notification(self, order: Order, comparison: PriceComparison):
+        """发送企业微信通知"""
+        print("💬 发送企业微信通知...")
+        
+        # 使用企业微信通知模块
+        success = self.wecom_notifier.send_price_alert(order, comparison)
+        
+        if success:
+            print(f"   ✅ 通知已发送")
+        else:
+            print(f"   ⚠️ 通知发送失败")
+        
+        return success
+    
+    def update_sheet(self, order: Order):
+        """更新企业微信微盘表格"""
+        print("📑 更新微盘表格...")
+        
+        # TODO: 调用企业微信微盘 API
+        # 需要 app_token 和 table_id
+        
+        print(f"   ⏭️  跳过（未配置）")
+    
+    def process_order(self, order: Order):
+        """处理单个订单"""
+        print("\n" + "=" * 50)
+        print(f"📦 处理订单：{order.order_id}")
+        print("=" * 50)
+        
+        # 1. 解析商品名
+        if not order.items:
+            print("⚠️ 订单无商品，跳过")
+            return
+        
+        product_name = order.items[0].name
+        parse_result = self.parse_product_name(product_name)
+        search_query = parse_result['search_query']
+        
+        # 2. 并行搜索
+        taobao_results = []
+        xianyu_results = []
+        
+        if self.config['search']['taobao']['enabled']:
+            taobao_results = self.search_taobao(search_query)
+        
+        if self.config['search']['xianyu']['enabled']:
+            xianyu_results = self.search_xianyu(search_query)
+        
+        # 3. 价格比较
+        if taobao_results or xianyu_results:
+            comparison = self.compare_prices(search_query, taobao_results, xianyu_results)
+            
+            # 4. 发送通知
+            if self.config['notification']['wecom']['enabled']:
+                self.send_wecom_notification(order, comparison)
+            
+            # 5. 更新表格
+            if self.config['sheet']['enabled']:
+                self.update_sheet(order)
+        else:
+            print("⚠️ 无搜索结果，跳过比价")
+    
+    def run_once(self):
+        """执行一次完整流程"""
+        print("\n" + "=" * 60)
+        print(f"🦞 虾皮比价工作流 - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print("=" * 60)
+        
+        # 1. 获取新订单
+        new_orders = self.shopee_monitor.get_new_orders()
+        
+        if not new_orders:
+            print("\n💤 没有新订单")
+            return
+        
+        print(f"\n✨ 发现 {len(new_orders)} 个新订单")
+        
+        # 2. 处理每个订单
+        for order in new_orders:
+            self.process_order(order)
+        
+        print("\n" + "=" * 60)
+        print("✅ 工作流执行完成")
+        print("=" * 60)
+    
+    def run_continuous(self):
+        """持续运行（守护进程模式）"""
+        interval = self.config['workflow']['interval_seconds']
+        working_hours = self.config['workflow'].get('working_hours', {'start': 9, 'end': 23})
+        
+        print(f"🚀 启动持续监控模式")
+        print(f"   间隔：{interval} 秒")
+        print(f"   工作时间：{working_hours['start']:02d}:00 - {working_hours['end']:02d}:00")
+        
+        while True:
+            current_hour = datetime.now().hour
+            
+            # 检查是否在工作时间内
+            if working_hours['start'] <= current_hour < working_hours['end']:
+                try:
+                    self.run_once()
+                except Exception as e:
+                    print(f"❌ 执行失败：{e}")
+            else:
+                print(f"💤 非工作时间，跳过本次检查")
+            
+            # 等待下次检查
+            print(f"\n⏳ 等待 {interval} 秒后再次检查...")
+            time.sleep(interval)
+
+
+def main():
+    """命令行入口"""
+    import argparse
+    
+    parser = argparse.ArgumentParser(description='虾皮订单监控 + 比价工作流')
+    parser.add_argument('--test', action='store_true', help='测试模式')
+    parser.add_argument('--interval', type=int, default=300, help='检查间隔（秒）')
+    parser.add_argument('--config', type=str, help='配置文件路径')
+    parser.add_argument('--continuous', action='store_true', help='持续运行模式')
+    
+    args = parser.parse_args()
+    
+    workflow = ShopeePriceWorkflow(config_path=args.config)
+    
+    if args.test:
+        print("🧪 测试模式")
+        workflow.run_once()
+    elif args.continuous:
+        workflow.run_continuous()
+    else:
+        workflow.run_once()
+
+
+if __name__ == '__main__':
+    main()
+urs['end']:02d}:00")
+        
+        while True:
+            current_hour = datetime.now().hour
+            
+            # 检查是否在工作时间内
+            if working_hours['start'] <= current_hour < working_hours['end']:
+                try:
+                    self.run_once()
+                except Exception as e:
+                    print(f"❌ 执行失败：{e}")
+            else:
+                print(f"💤 非工作时间，跳过本次检查")
+            
+            # 等待下次检查
+            print(f"\n⏳ 等待 {interval} 秒后再次检查...")
+            time.sleep(interval)
+
+
+def main():
+    """命令行入口"""
+    import argparse
+    
+    parser = argparse.ArgumentParser(description='虾皮订单监控 + 比价工作流')
+    parser.add_argument('--test', action='store_true', help='测试模式')
+    parser.add_argument('--interval', type=int, default=300, help='检查间隔（秒）')
+    parser.add_argument('--config', type=str, help='配置文件路径')
+    parser.add_argument('--continuous', action='store_true', help='持续运行模式')
+    
+    args = parser.parse_args()
+    
+    workflow = ShopeePriceWorkflow(config_path=args.config)
+    
+    if args.test:
+        print("🧪 测试模式")
+        workflow.run_once()
+    elif args.continuous:
+        workflow.run_continuous()
+    else:
+        workflow.run_once()
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,81 @@
+{
+  "workflow": {
+    "interval_seconds": 300,
+    "working_hours": {
+      "start": 9,
+      "end": 23
+    },
+    "dry_run": false,
+    "test_mode": false
+  },
+  "shopee": {
+    "seller_center_url": "https://seller.shopee.com.cn",
+    "orders_page": "/portal/sale/order/pending",
+    "timeout_ms": 60000,
+    "filters": {
+      "status": ["待出货", "等待发货"],
+      "exclude_keywords": ["已取消", "已退款"]
+    }
+  },
+  "search": {
+    "taobao": {
+      "enabled": true,
+      "mall_only": false,
+      "max_price_multiplier": 1.2,
+      "result_limit": 10,
+      "sort_by": "price_asc"
+    },
+    "xianyu": {
+      "enabled": true,
+      "personal_only": true,
+      "exclude_merchants": true,
+      "exclude_price_range": true,
+      "result_limit": 10,
+      "sort_by": "price_asc"
+    }
+  },
+  "notification": {
+    "wecom": {
+      "enabled": true,
+      "channel": "wecom",
+      "messageType": "markdown",
+      "send_interval_ms": 1500,
+      "max_messages_per_batch": 5,
+      "mentioned_users": ["xiaozhuo"]
+    }
+  },
+  "sheet": {
+    "enabled": false,
+    "app_token": "",
+    "table_id": "",
+    "fields": {
+      "order_id": "订单号",
+      "buyer": "买家",
+      "product_name": "商品名",
+      "spec": "规格",
+      "quantity": "数量",
+      "price": "商品金额",
+      "shipping": "运费",
+      "total": "总金额",
+      "commission": "佣金",
+      "status": "处理状态",
+      "timestamp": "下单时间"
+    }
+  },
+  "browser": {
+    "profile": "chrome-relay",
+    "target": "host",
+    "timeout_ms": 60000
+  },
+  "output": {
+    "save_dir": "~/.shopee-monitor/orders",
+    "save_format": "json",
+    "keep_days": 30
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "~/.shopee-monitor/workflow.log",
+    "max_size_mb": 10,
+    "backup_count": 5
+  }
+}
